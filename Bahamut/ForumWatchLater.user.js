@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         巴哈姆特 - 稍後觀看
 // @namespace    Sayuki2123
-// @version      1.1.1
+// @version      1.1.2
 // @description  在哈拉區加入稍後觀看的功能
 // @author       Sayuki2123
 // @homepage     https://github.com/Sayuki2123/user-scripts/tree/main/Bahamut#稍後觀看
@@ -17,56 +17,138 @@
 (() => {
   'use strict';
 
-  const addWatchLaterList = () => {
-    const topBar = document.getElementById('topBar_forum');
-
-    if (topBar == null) {
-      return false;
-    }
-
-    topBar.addEventListener('click', showWatchLaterList, { once: true });
-    addStyle();
-
-    return true;
+  const navType = {
+    mainNav: 1,
+    globalNav: 2
   };
 
-  if (!addWatchLaterList()) {
-    window.addEventListener('load', addWatchLaterList);
+  const wlState = {
+    isObserving: false,
+    popoverId: 'watchLaterList',
+    noticeBtnClass: {
+      [navType.mainNav]: '.main-nav__item.notification',
+      [navType.globalNav]: '.group\\/notice-trigger'
+    }
+  };
+
+  if (document.querySelector('.main-nav')) {
+    init(navType.mainNav, '.bahamut-now');
+
+  } else if (document.getElementById('global-nav')) {
+    init(navType.globalNav, '.profile');
   }
 
   if (location.hostname === 'forum.gamer.com.tw' && /(?=.*bsn)(?=.*[^b]snA?)/.test(location.search)) {
-    addWatchLaterButton();
+    addAddToListButton();
     startObserver();
   }
 
   // main program end
 
-  function showWatchLaterList() {
-    const msgList = document.getElementById('topBarMsgList_forum');
+  function init(navbarType, targetSelector) {
+    if (document.querySelector(targetSelector)) {
+      _init(navbarType);
 
-    if (msgList == null) {
-      setTimeout(showWatchLaterList, 200);
       return;
     }
 
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(targetSelector)) {
+        observer.disconnect();
+        _init(navbarType);
+      }
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true
+    });
+
+    function _init() {
+      addNavbarItems(navbarType);
+      addWatchLaterList();
+      addStyle();
+    }
+  }
+
+  function addNavbarItems(navbarType) {
+    const navBtn = document.createElement('li');
+    navBtn.className = 'main-nav__item watchlater';
+    navBtn.insertAdjacentHTML(
+      'beforeend', `
+      <button class="main-nav__btn wl-nav__btn">
+          <span class="tool__icon icon-watchlater wl-icon"></span>
+          <span class="text-tooltip wl-tooltip">稍後觀看</span>
+      </button>
+    `);
+
+    const popover = document.createElement('div');
+    popover.id = wlState.popoverId;
+    popover.className = 'member-service watchlater-popover';
+    popover.style.display = 'none';
+
+    const noticeBtn = document.querySelector(wlState.noticeBtnClass[navbarType]);
+    noticeBtn.parentNode.insertBefore(navBtn, noticeBtn.nextSibling);
+    noticeBtn.parentNode.parentNode.append(popover);
+
+    navBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      unsafeWindow.$('.member-service:not(.watchlater-popover)').slideUp('fast');
+
+      if (popover.classList.contains('is-active')) {
+        hidePopover();
+      } else {
+        showPopover();
+      }
+
+      function showPopover() {
+        document.body.addEventListener('click', hideWatchLaterList, true);
+
+        navBtn.classList.add('is-active');
+        popover.classList.add('is-active');
+
+        unsafeWindow.$(popover).slideDown('fast');
+      }
+
+      function hidePopover() {
+        document.body.removeEventListener('click', hideWatchLaterList, true);
+
+        navBtn.classList.remove('is-active');
+        popover.classList.remove('is-active');
+
+        unsafeWindow.$(popover).slideUp('fast');
+      }
+
+      function hideWatchLaterList(event) {
+        if (navBtn.contains(event.target) || popover.contains(event.target)) {
+          return;
+        }
+
+        hidePopover();
+      }
+    });
+  }
+
+  function addWatchLaterList() {
     const data = getData();
     const container = document.createElement('ul');
 
-    container.className = 'wa-list';
+    container.className = 'member-service__wrapper wl-list';
 
     for (const [key, itemInfo] of Object.entries(data)) {
       container.insertAdjacentHTML('beforeend', createItem(key, itemInfo));
     }
 
-    container.insertAdjacentHTML('beforeend', '<li class="wa-tmp"><div class="wa-effect"></div></li>');
+    container.insertAdjacentHTML('beforeend', '<li class="wl-item__tmp"><div class="wl-item__sort-effect"></div></li>');
     container.addEventListener('click', (event) => {
-      if (!event.target.classList?.contains('wa-remove')) {
+      if (!event.target.classList?.contains('wl-item__delete-btn')) {
         return;
       }
 
-      const link = event.target.parentNode.previousElementSibling;
-      const removeFromWatchLater = () => {
-        const currentItem = event.target.closest('.wa-item');
+      const link = event.target.parentNode.nextElementSibling;
+
+      const deleteFromList = () => {
+        const currentItem = event.target.closest('.wl-item');
         const { [currentItem.dataset.id]: _, ...data } = getData();
 
         setData(data);
@@ -77,7 +159,7 @@
 
       if (event.shiftKey) {
         event.stopImmediatePropagation();
-        removeFromWatchLater();
+        deleteFromList();
 
         return;
       }
@@ -87,7 +169,7 @@
         <br><br>
         <span class="is-error">確定要刪除嗎?</span>
       `, {
-        ok: removeFromWatchLater,
+        ok: deleteFromList,
         dialogOptions: {
           dialog: {
             style: { 'font-size': '16px' },
@@ -98,9 +180,8 @@
       });
     });
 
-    msgList.append(container);
-
-    addSortEvent(container, container.lastElementChild, '.wa-item');
+    document.getElementById(wlState.popoverId).append(container);
+    addSortEvent(container, container.lastElementChild, '.wl-item');
 
     function addSortEvent(container, tempElement, itemSelector) {
       const currentState = {
@@ -180,7 +261,7 @@
 
         currentState.target = event.target.closest(itemSelector);
 
-        if (currentState.target == null) {
+        if (currentState.target == null || currentState.target == currentState.item) {
           return;
         }
 
@@ -196,7 +277,7 @@
       }
 
       function setTargetStyle(isTarget, isTemp) {
-        const className = 'wa-target';
+        const className = 'sort-target';
 
         if (isTarget) {
           currentState.target?.classList.add(className);
@@ -229,7 +310,7 @@
     }
   }
 
-  function addWatchLaterButton() {
+  function addAddToListButton() {
     const toolbar = document.querySelector('.c-menu__scrolldown > .toolbar');
 
     toolbar.insertAdjacentHTML('beforeend', '<a><i class="fa fa-tag" aria-hidden="true"></i>稍後觀看</a>');
@@ -256,7 +337,7 @@
       data[key] = itemInfo;
       setData(data);
 
-      document.querySelector('.wa-tmp')?.insertAdjacentHTML('beforebegin', createItem(key, itemInfo));
+      document.querySelector('.wl-item__tmp')?.insertAdjacentHTML('beforebegin', createItem(key, itemInfo));
 
       startObserver();
       showMessage('已加入至稍後觀看');
@@ -264,7 +345,7 @@
   }
 
   function startObserver() {
-    if (document.getElementById('BH-master').hasAttribute('wa-observed')) {
+    if (wlState.isObserving) {
       return;
     }
 
@@ -274,7 +355,7 @@
       return;
     }
 
-    document.getElementById('BH-master').setAttribute('wa-observed', '');
+    wlState.isObserving = true;
 
     const rangeHeight = 10;
     const topY = 240;
@@ -306,17 +387,20 @@
   }
 
   function createItem(key, itemInfo) {
+    const [title, board] = itemInfo.title.split('@');
+
     return (`
-      <li class="wa-item" data-id="${key}">
-        <div class="wa-effect"></div>
-        <div class="wa-link">
-          <a
-            href="//forum.gamer.com.tw/${itemInfo.type}.php?bsn=${itemInfo.bsn}&sn${itemInfo.type === 'C' ? 'A' : ''}=${itemInfo.sn}&to=${itemInfo.floor}"
-            title="${itemInfo.title}">
-            ${itemInfo.title}
-          </a>
-          <span title="刪除 (按住 Shift 直接刪除)"><i class="fa fa-remove fa-lg wa-remove"></i></span>
+      <li class="member-service__item wl-item" data-id="${key}">
+        <div class="wl-item__sort-effect"></div>
+        <div class="member-service__toolbar wl-item__toolbar">
+          <button type="button" class="tool__icon icon-closed wl-icon wl-item__delete-btn" title="刪除 (按住 Shift 直接刪除)"></button>
         </div>
+        <a class="member-service__content wl-item__link"
+           href="//forum.gamer.com.tw/${itemInfo.type}.php?bsn=${itemInfo.bsn}&sn${itemInfo.type === 'C' ? 'A' : ''}=${itemInfo.sn}&to=${itemInfo.floor}"
+           title="${itemInfo.title}">
+          <div class="member-service__msg wl-item__title">${title}</div>
+          <span class="member-service__time wl-item__board">${board}</span>
+        </a>
       </li>
     `);
   }
@@ -349,63 +433,196 @@
   }
 
   function addStyle() {
+    const watchLaterIcon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800px" height="800px" viewBox="0 0 24 24" fill="none"><path d="M23 12C23 18.0751 18.0751 23 12 23C5.92487 23 1 18.0751 1 12C1 5.92487 5.92487 1 12 1C18.0751 1 23 5.92487 23 12ZM3.00683 12C3.00683 16.9668 7.03321 20.9932 12 20.9932C16.9668 20.9932 20.9932 16.9668 20.9932 12C20.9932 7.03321 16.9668 3.00683 12 3.00683C7.03321 3.00683 3.00683 7.03321 3.00683 12Z" fill="#0F0F0F"/><path d="M12 5C11.4477 5 11 5.44771 11 6V12.4667C11 12.4667 11 12.7274 11.1267 12.9235C11.2115 13.0898 11.3437 13.2343 11.5174 13.3346L16.1372 16.0019C16.6155 16.278 17.2271 16.1141 17.5032 15.6358C17.7793 15.1575 17.6155 14.5459 17.1372 14.2698L13 11.8812V6C13 5.44772 12.5523 5 12 5Z" fill="#0F0F0F"/></svg>')}`;
     const style = document.createElement('style');
 
-    style.id = 'styleWatchLater';
+    style.id = 'watchLaterStyle';
     style.textContent = `
-      #topBarMsg_forum .TOP-msglist > .wa-list {
-        padding: 0.5em 0.5em 0 0;
-        margin: 0.5em 0 0 0;
-        line-height: unset;
-        border-top: solid 1px #E5E5E5;
-        border-bottom: none;
+      .main-nav__item.watchlater {
+        list-style: none;
       }
 
-      .wa-effect {
-        display: none;
-        height: 22px;
-        border: 1px dashed #249DB8;
+      .main-nav__btn.wl-nav__btn {
+        position: relative;
+        display: flex;
+        height: 100%;
+        padding: 4px 8px;
+        align-items: center;
+        background-color: transparent;
+        outline: none;
+
+        &:hover {
+          background-color: var(--primary-light);
+        }
       }
 
-      .wa-target > .wa-effect {
-        display: block;
+      .tool__icon.wl-icon {
+        width: 1.5rem;
+        height: 1.5rem;
+        background-color: #F7F7F7;
+        mask-position: center;
+        mask-repeat: no-repeat;
+        mask-size: contain;
+
+        &.icon-watchlater {
+          mask-image: url(${watchLaterIcon});
+        }
+
+        &.icon-closed {
+          mask-image: url(https://i2.bahamut.com.tw/icon/icon_X.svg);
+        }
+
+        .wl-nav__btn:hover > & {
+          background-color: #FFFFFF;
+        }
       }
 
-      .wa-target > .wa-link {
-        pointer-events: none;
-      }
-
-      .wa-link > a {
-        width: unset;
-        max-width: 90%;
-        text-overflow: ellipsis;
-      }
-
-      .wa-link > span {
+      .text-tooltip.wl-tooltip {
+        position: absolute;
+        bottom: -8px;
+        left: 50%;
+        padding: 5px 7px;
+        font-size: 0.75rem;
+        line-height: 1.5;
+        white-space: nowrap;
+        background: var(--f1-bg);
+        border: 1px solid var(--primary-border);
+        border-radius: 4px;
         visibility: hidden;
-        float: right;
-        cursor: pointer;
+        transform: translate(-50%, 100%);
+
+        &::after {
+          position: absolute;
+          top: -5px;
+          left: 50%;
+          border-width: 0 5px 5px;
+          border-color: transparent transparent var(--f1-bg);
+          transform: translateX(-50%);
+          content: "";
+        }
+
+        .watchlater:not(.is-active) > .wl-nav__btn:hover > & {
+          display: block !important;
+          opacity: 1 !important;
+          visibility: visible !important;
+        }
       }
 
-      .wa-link:hover > span {
-        visibility: visible;
+      .member-service.watchlater-popover {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        width: auto;
+        max-width: max(25%, 360px);
+        padding: 0;
+        background: var(--f1-bg);
+        border-radius: 0 0 8px 8px;
       }
 
-      .fa-lg.wa-remove {
-        font-size: 18px;
-        line-height: 24px;
-        color: var(--warning);
+      .member-service__wrapper.wl-list {
+        display: flex;
+        max-height: min(100vh - 90px, 685px);
+        padding: 4px 8px;
+        flex-direction: column;
+        gap: 4px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: var(--tertiary-text) var(--secondary-border);
       }
 
-      .wa-tmp > .wa-item {
-        position: fixed;
-        cursor: move;
-        pointer-events: none;
+      .member-service__item.wl-item {
+        position: relative;
+        padding: 4px;
+        background: none;
+        border-bottom: 1px dotted;
+        border-radius: 0;
+
+        &:has(+ .wl-item__tmp:not(.sort-target)) {
+          border-bottom: none;
+        }
+
+        &:not(.sort-target):hover {
+          background-color: var(--primary-highline-bg, rgba(17, 170, 193, 0.2));
+          border-radius: 4px;
+        }
       }
 
-      .wa-tmp > .wa-item > .wa-link > a {
-        max-width: 100%;
-        color: var(--warning);
+      .wl-item__sort-effect {
+        display: none;
+        height: 44px;
+        margin-bottom: 8px;
+        border: 1px dashed var(--primary-light);
+
+        .sort-target > & {
+          display: block;
+        }
+      }
+
+      .member-service__toolbar.wl-item__toolbar {
+        position: absolute;
+        top: 0;
+        right: 0;
+        padding: 4px;
+        line-height: 100%;
+        background: transparent;
+        border: none;
+        visibility: hidden;
+
+        .wl-item:not(.sort-target):hover > & {
+          visibility: visible;
+        }
+      }
+
+      .tool__icon.wl-icon.wl-item__delete-btn {
+        width: 18px;
+        height: 18px;
+        background-color: var(--warning);
+
+        &:hover {
+          filter: contrast(3);
+        }
+      }
+
+      .member-service__content.wl-item__link {
+        display: flex;
+        flex-direction: column;
+
+        .wl-item.sort-target > & {
+          pointer-events: none;
+        }
+      }
+
+      .member-service__msg.wl-item__title {
+        margin-right: 1em;
+        color: var(--secondary-text);
+        font-size: 14px;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+        line-height: 20px;
+        overflow: hidden;
+      }
+
+      .member-service__time.wl-item__board {
+        margin-left: auto;
+        color: var(--quaternary-text);
+        font-size: 12px;
+      }
+
+      .wl-item__tmp {
+        padding: 0 8px;
+
+        & > .wl-item {
+          position: fixed;
+          border: 1px dashed;
+          border-radius: 4px;
+          cursor: move;
+          pointer-events: none;
+        }
+
+        & > .wl-item > .wl-item__link > .wl-item__title {
+          color: var(--warning);
+        }
       }
     `;
 
